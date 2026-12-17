@@ -38,15 +38,19 @@ input[type=search] { width: 200px; }
 button { font: inherit; cursor: pointer; }
 .warn { margin: 10px 0 0; padding: 6px 10px; border-radius: 6px; background: #f5a62333; }
 ul { list-style: none; margin: 0; padding: 0; }
-li { display: grid; grid-template-columns: 20px 1fr auto auto 24px; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
-.dot, .star { border: 0; background: none; padding: 0; font-size: 14px; color: var(--accent); }
+li { display: grid; grid-template-columns: 20px 1fr auto auto 24px 24px; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.dot, .star, .skip { border: 0; background: none; padding: 0; font-size: 14px; color: var(--accent); }
 .title { color: inherit; text-decoration: none; }
 .title:hover { text-decoration: underline; }
 .unread .title { font-weight: 650; }
-.read .title, .read .summary { color: var(--muted); }
-.read .dot { color: transparent; }
-.read .dot:hover { color: var(--muted); }
-.summary { grid-column: 2 / 6; font-size: 13px; color: var(--muted); margin: 0; }
+.read .title, .read .summary, .skipped .title, .skipped .summary { color: var(--muted); }
+.skipped .title { text-decoration: line-through; }
+.read .dot, .skipped .dot { color: transparent; }
+.read .dot:hover, .skipped .dot:hover { color: var(--muted); }
+.skip { color: var(--muted); }
+.skipped .skip { color: var(--accent); }
+.read .skip { visibility: hidden; }
+.summary { grid-column: 2 / 7; font-size: 13px; color: var(--muted); margin: 0; }
 .meta, .date { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .empty { padding: 24px 0; color: var(--muted); }
 `;
@@ -54,12 +58,12 @@ li { display: grid; grid-template-columns: 20px 1fr auto auto 24px; gap: 4px 12p
 const SCRIPT = `
 const tab = (name) => document.querySelector('[data-count="' + name + '"]');
 const setCounts = (counts) => {
-  for (const name of ['unread', 'useful']) tab(name).textContent = counts[name];
+  for (const name of ['unread', 'useful', 'skipped']) tab(name).textContent = counts[name];
   document.title = counts.unread ? 'Postwatch (' + counts.unread + ')' : 'Postwatch';
 };
 const show = (row, post) => {
-  row.classList.toggle('unread', post.readAt === null);
-  row.classList.toggle('read', post.readAt !== null);
+  const state = post.readAt !== null ? 'read' : post.skippedAt !== null ? 'skipped' : 'unread';
+  for (const name of ['unread', 'read', 'skipped']) row.classList.toggle(name, name === state);
   row.dataset.useful = post.usefulAt === null ? '' : '1';
   const star = row.querySelector('.star');
   star.textContent = post.usefulAt === null ? '\\u2606' : '\\u2605';
@@ -82,14 +86,21 @@ document.addEventListener('click', async (event) => {
   if (!row) return;
   const id = row.dataset.id;
   if (target.closest('.title')) {
-    if (row.classList.contains('unread')) {
-      row.classList.replace('unread', 'read');
-      const count = tab('unread');
+    for (const name of ['unread', 'skipped']) {
+      if (!row.classList.contains(name)) continue;
+      row.classList.replace(name, 'read');
+      const count = tab(name);
       count.textContent = Math.max(0, Number(count.textContent) - 1);
     }
     return;
   }
-  const body = target.closest('.dot') ? { read: row.classList.contains('unread') } : target.closest('.star') ? { useful: !row.dataset.useful } : null;
+  const body = target.closest('.dot')
+    ? { read: row.classList.contains('unread') }
+    : target.closest('.star')
+      ? { useful: !row.dataset.useful }
+      : target.closest('.skip')
+        ? { skipped: !row.classList.contains('skipped') }
+        : null;
   if (!body) return;
   const result = await send('/api/posts/' + id, body);
   show(row, result.post);
@@ -113,16 +124,18 @@ export async function renderPage({ posts, counts, query, sources, now }: PageInp
     ['all', 'All', null],
     ['unread', 'Unread', counts.unread],
     ['useful', 'Useful', counts.useful],
+    ['skipped', 'Skipped', counts.skipped],
   ];
   const failing = sources.filter((s) => s.lastError !== null);
 
   const rows = posts.map(
-    (p) => html`<li data-id="${p.id}" data-useful="${p.usefulAt === null ? '' : '1'}" class="${p.readAt === null ? 'unread' : 'read'}">
+    (p) => html`<li data-id="${p.id}" data-useful="${p.usefulAt === null ? '' : '1'}" class="${p.readAt !== null ? 'read' : p.skippedAt !== null ? 'skipped' : 'unread'}">
   <button class="dot" title="Toggle read">●</button>
   <a class="title" href="/go/${p.id}" target="_blank" rel="noopener">${p.title}</a>
   <span class="meta">${labels.get(p.source) ?? p.source}${p.category ? ` · ${p.category}` : ''}</span>
   <span class="date">${shortDate(p.publishedOn, now)}</span>
   <button class="star" title="${p.usefulAt === null ? 'Mark useful' : 'Remove useful mark'}">${p.usefulAt === null ? '☆' : '★'}</button>
+  <button class="skip" title="Not going to read">✕</button>
   ${p.summary ? html`<p class="summary">${p.summary}</p>` : ''}
 </li>`,
   );

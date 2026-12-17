@@ -29,6 +29,7 @@ const MIGRATIONS = [
     last_count INTEGER
   );
   `,
+  'ALTER TABLE post ADD COLUMN skipped_at TEXT',
 ];
 
 function migrate(db: DatabaseSync) {
@@ -57,6 +58,7 @@ export interface Post {
   firstSeenAt: string;
   readAt: string | null;
   usefulAt: string | null;
+  skippedAt: string | null;
 }
 
 export interface SourceState {
@@ -66,7 +68,13 @@ export interface SourceState {
   lastCount: number | null;
 }
 
-export type View = 'all' | 'unread' | 'useful';
+export interface Marks {
+  read?: boolean;
+  useful?: boolean;
+  skipped?: boolean;
+}
+
+export type View = 'all' | 'unread' | 'useful' | 'skipped';
 
 export interface ListQuery {
   view: View;
@@ -78,7 +86,11 @@ export interface Counts {
   all: number;
   unread: number;
   useful: number;
+  skipped: number;
 }
+
+const UNREAD = 'read_at IS NULL AND skipped_at IS NULL';
+const SKIPPED = 'read_at IS NULL AND skipped_at IS NOT NULL';
 
 const text = (v: SQLOutputValue | undefined) => (v == null ? null : String(v));
 
@@ -93,6 +105,7 @@ const postOf = (r: Row): Post => ({
   firstSeenAt: String(r.first_seen_at),
   readAt: text(r.read_at),
   usefulAt: text(r.useful_at),
+  skippedAt: text(r.skipped_at),
 });
 
 const likePattern = (search: string) => `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -111,11 +124,13 @@ export function openStore(path: string) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const update = db.prepare('UPDATE post SET title = ?, summary = ?, category = ? WHERE url = ?');
-  const setRead = db.prepare('UPDATE post SET read_at = CASE WHEN ?1 THEN COALESCE(read_at, ?2) END WHERE id = ?3');
+  const setRead = db.prepare('UPDATE post SET read_at = CASE WHEN ?1 THEN COALESCE(read_at, ?2) END, skipped_at = NULL WHERE id = ?3');
+  const setSkipped = db.prepare('UPDATE post SET skipped_at = CASE WHEN ?1 THEN COALESCE(skipped_at, ?2) END WHERE id = ?3');
   const setUseful = db.prepare('UPDATE post SET useful_at = CASE WHEN ?1 THEN COALESCE(useful_at, ?2) END WHERE id = ?3');
-  const readAll = db.prepare('UPDATE post SET read_at = ? WHERE read_at IS NULL');
+  const readAll = db.prepare(`UPDATE post SET read_at = ? WHERE ${UNREAD}`);
   const counts = db.prepare(`
-    SELECT COUNT(*) AS all_count, COUNT(*) FILTER (WHERE read_at IS NULL) AS unread, COUNT(*) FILTER (WHERE useful_at IS NOT NULL) AS useful
+    SELECT COUNT(*) AS all_count, COUNT(*) FILTER (WHERE ${UNREAD}) AS unread,
+      COUNT(*) FILTER (WHERE useful_at IS NOT NULL) AS useful, COUNT(*) FILTER (WHERE ${SKIPPED}) AS skipped
     FROM post
   `);
   const stateOf = db.prepare('SELECT last_ok_at, last_error, last_error_at, last_count FROM source_state WHERE source = ?');
@@ -163,7 +178,8 @@ export function openStore(path: string) {
     list({ view, source, search }: ListQuery): Post[] {
       const where: string[] = [];
       const params: string[] = [];
-      if (view === 'unread') where.push('read_at IS NULL');
+      if (view === 'unread') where.push(UNREAD);
+      if (view === 'skipped') where.push(SKIPPED);
       if (view === 'useful') where.push('useful_at IS NOT NULL');
       if (source) {
         where.push('source = ?');
@@ -179,13 +195,15 @@ export function openStore(path: string) {
 
     counts(): Counts {
       const row = counts.get()!;
-      return { all: Number(row.all_count), unread: Number(row.unread), useful: Number(row.useful) };
+      return { all: Number(row.all_count), unread: Number(row.unread), useful: Number(row.useful), skipped: Number(row.skipped) };
     },
 
     unreadCount: () => Number(counts.get()!.unread),
 
+    // Setting or clearing the read mark drops the skipped mark: an opened post is read, and "unread" means neither.
     // Returns the post as it is after the change, or null when there is no such post.
-    mark(id: number, marks: { read?: boolean; useful?: boolean }, at: string): Post | null {
+    mark(id: number, marks: Marks, at: string): Post | null {
+      if (marks.skipped !== undefined) setSkipped.run(marks.skipped ? 1 : 0, at, id);
       if (marks.read !== undefined) setRead.run(marks.read ? 1 : 0, at, id);
       if (marks.useful !== undefined) setUseful.run(marks.useful ? 1 : 0, at, id);
       return post(id);

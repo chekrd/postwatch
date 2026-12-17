@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { ListQuery, Store, View } from './db.ts';
+import type { ListQuery, Marks, Store, View } from './db.ts';
 import { swiftbarMenu } from './menu.ts';
 import { renderPage } from './page.ts';
 import type { Poller } from './poll.ts';
@@ -16,7 +16,7 @@ export interface AppDeps {
 }
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost']);
-const VIEWS: View[] = ['all', 'unread', 'useful'];
+const VIEWS: View[] = ['all', 'unread', 'useful', 'skipped'];
 
 const isLocal = (url: string | undefined) => {
   if (!url) return true;
@@ -27,7 +27,7 @@ const isLocal = (url: string | undefined) => {
   }
 };
 
-const MarkBody = z.object({ read: z.boolean().optional(), useful: z.boolean().optional() }).strict();
+const MarkBody = z.object({ read: z.boolean().optional(), useful: z.boolean().optional(), skipped: z.boolean().optional() }).strict();
 
 export function createApp({ store, poller, sources, baseUrl, now, onUnreadChange }: AppDeps) {
   const app = new Hono();
@@ -66,10 +66,11 @@ export function createApp({ store, poller, sources, baseUrl, now, onUnreadChange
 
   app.post('/api/posts/:id', async (c) => {
     const body = MarkBody.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: 'read and useful must be true or false' }, 400);
-    const marks: { read?: boolean; useful?: boolean } = {};
+    if (!body.success) return c.json({ error: 'read, useful and skipped must be true or false' }, 400);
+    const marks: Marks = {};
     if (body.data.read !== undefined) marks.read = body.data.read;
     if (body.data.useful !== undefined) marks.useful = body.data.useful;
+    if (body.data.skipped !== undefined) marks.skipped = body.data.skipped;
     const post = tracked(() => store.mark(Number(c.req.param('id')), marks, at()));
     if (!post) return c.json({ error: 'no such post' }, 404);
     return c.json({ post, counts: store.counts() });

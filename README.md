@@ -21,6 +21,8 @@ warning on the page and in the menu.
 
 - Unread posts have a dot and a bold title; read posts are grey. A click on a title opens the post and marks it read.
   The dot toggles read, **Mark all read** clears the rest.
+- The ✕ marks a post as skipped (not going to read it): it stops counting as unread, is struck through, and stays
+  under **Skipped**. Opening it later makes it read.
 - The star marks a post useful. **Useful** lists those; the search box looks through titles and summaries.
 - Posts are never deleted. On the first run each source loads its newest page only (about 120 posts in all), and
   posts older than 14 days start read.
@@ -66,9 +68,9 @@ Postwatch|dev.postwatch|7460|$HOME/Library/Application Support/postwatch/server.
 
 | Route | Does |
 | --- | --- |
-| `GET /` | the page; `?view=unread\|useful`, `&source=<id>`, `&q=<search>` |
+| `GET /` | the page; `?view=unread\|useful\|skipped`, `&source=<id>`, `&q=<search>` |
 | `GET /go/<id>` | marks the post read, redirects to it |
-| `POST /api/posts/<id>` | `{"read": true, "useful": false}`, either key optional |
+| `POST /api/posts/<id>` | `{"read": true, "useful": false, "skipped": false}`, every key optional |
 | `POST /api/read-all` | marks every post read |
 | `GET /swiftbar` | the menu in SwiftBar's format |
 | `GET /api/status` | unread count, per-source last success and last error |

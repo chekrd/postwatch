@@ -27,7 +27,7 @@ test('ingest adds new posts, updates known ones and keeps their marks', () => {
   assert.equal(after.readAt, AT);
   assert.equal(after.usefulAt, AT);
   assert.equal(after.firstSeenAt, AT);
-  assert.deepEqual(store.counts(), { all: 3, unread: 2, useful: 1 });
+  assert.deepEqual(store.counts(), { all: 3, unread: 2, useful: 1, skipped: 0 });
 });
 
 test('a new post published before readBefore starts read', () => {
@@ -69,6 +69,29 @@ test('marks can be set and cleared, and read-all reads the rest', () => {
   assert.equal(store.readAll(AT), 2);
   assert.equal(store.unreadCount(), 0);
   assert.equal(store.post(b!.id)!.readAt, AT);
+});
+
+test('a skipped post is neither unread nor read, until it is opened or put back', () => {
+  const store = openStore(':memory:');
+  store.ingest('s', [item('a'), item('b'), item('c')], AT);
+  const [c, b, a] = store.list({ view: 'all', source: null, search: '' });
+  const titles = (view: 'unread' | 'skipped') => store.list({ view, source: null, search: '' }).map((p) => p.title);
+
+  assert.equal(store.mark(a!.id, { skipped: true }, AT)!.skippedAt, AT);
+  store.mark(b!.id, { skipped: true }, AT);
+  assert.deepEqual(store.counts(), { all: 3, unread: 1, useful: 0, skipped: 2 });
+  assert.deepEqual(titles('skipped'), ['Post b', 'Post a']);
+
+  assert.equal(store.readAll(AT), 1);
+  assert.equal(store.post(c!.id)!.readAt, AT);
+  assert.equal(store.post(a!.id)!.readAt, null);
+
+  const opened = store.mark(a!.id, { read: true }, AT)!;
+  assert.deepEqual([opened.readAt, opened.skippedAt], [AT, null]);
+  const putBack = store.mark(b!.id, { read: false }, AT)!;
+  assert.deepEqual([putBack.readAt, putBack.skippedAt], [null, null]);
+  assert.deepEqual(titles('unread'), ['Post b']);
+  assert.deepEqual(store.counts(), { all: 3, unread: 1, useful: 0, skipped: 0 });
 });
 
 test('keeps source state', () => {

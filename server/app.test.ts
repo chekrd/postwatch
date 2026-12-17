@@ -151,14 +151,20 @@ test('POST /api/posts/<id> sets and clears the read and useful marks', async () 
   assert.equal(res.status, 200);
   assert.equal(body.post.readAt, '2026-12-17T12:00:00.000Z');
   assert.equal(body.post.usefulAt, '2026-12-17T12:00:00.000Z');
-  assert.deepEqual(body.counts, { all: 2, unread: 1, useful: 1 });
+  assert.deepEqual(body.counts, { all: 2, unread: 1, useful: 1, skipped: 0 });
   assert.equal(refreshes(), 2);
 
   await app.request(postJson(`/api/posts/${a!.id}`, { useful: false }));
   assert.equal(refreshes(), 2);
   await app.request(postJson(`/api/posts/${a!.id}`, { read: false }));
   assert.equal(refreshes(), 3);
-  assert.deepEqual(store.counts(), { all: 2, unread: 2, useful: 0 });
+  assert.deepEqual(store.counts(), { all: 2, unread: 2, useful: 0, skipped: 0 });
+
+  const skipped = (await (await app.request(postJson(`/api/posts/${a!.id}`, { skipped: true }))).json()) as { post: Post; counts: unknown };
+  assert.equal(skipped.post.readAt, null);
+  assert.equal(skipped.post.skippedAt, '2026-12-17T12:00:00.000Z');
+  assert.deepEqual(skipped.counts, { all: 2, unread: 1, useful: 0, skipped: 1 });
+  assert.match(await (await app.request(local('/?view=skipped'))).text(), /class="skipped"/);
 
   assert.equal((await app.request(postJson(`/api/posts/${a!.id}`, { read: 'yes' }))).status, 400);
   assert.equal((await app.request(postJson('/api/posts/999', { read: true }))).status, 404);
